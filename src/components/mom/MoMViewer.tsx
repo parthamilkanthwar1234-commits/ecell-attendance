@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Printer,
   Copy,
@@ -12,9 +12,11 @@ import {
   UserCheck,
   ShieldCheck,
   Download,
+  Loader2,
 } from 'lucide-react';
-import { MeetingMinutes, AttendanceSession } from '../../types';
+import { MeetingMinutes, AttendanceSession, ActionItem } from '../../types';
 import { useApp } from '../../context/AppContext';
+import { exportMoMToPdf } from '../../utils/momPdfExport';
 
 interface MoMViewerProps {
   mom: MeetingMinutes;
@@ -22,6 +24,7 @@ interface MoMViewerProps {
   canEdit: boolean;
   onEdit: () => void;
   onUpdateTaskStatus?: (itemId: string, newStatus: 'Pending' | 'In Progress' | 'Completed') => Promise<void>;
+  canUpdateTask?: (item: ActionItem) => boolean;
 }
 
 export const MoMViewer: React.FC<MoMViewerProps> = ({
@@ -30,8 +33,36 @@ export const MoMViewer: React.FC<MoMViewerProps> = ({
   canEdit,
   onEdit,
   onUpdateTaskStatus,
+  canUpdateTask,
 }) => {
-  const { addToast } = useApp();
+  const { addToast, canUpdateActionItem } = useApp();
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  const handleDownloadPdf = async () => {
+    try {
+      setIsExportingPdf(true);
+      addToast({
+        type: 'info',
+        title: 'Generating PDF',
+        message: 'Preparing official E-Cell RSCOE Minutes of Meeting PDF document...',
+      });
+      await exportMoMToPdf(mom, session);
+      addToast({
+        type: 'success',
+        title: 'PDF Downloaded',
+        message: 'Official MoM document saved to your downloads.',
+      });
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      addToast({
+        type: 'error',
+        title: 'Export Failed',
+        message: 'Could not generate PDF. Please try Print / Save PDF instead.',
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
 
   const handlePrint = () => {
     window.print();
@@ -112,6 +143,20 @@ Verified by: ${mom.verified_by || 'Domain Lead / Master Admin'}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={handleDownloadPdf}
+            disabled={isExportingPdf}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
+            title="Download official PDF document"
+          >
+            {isExportingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            <span>{isExportingPdf ? 'Exporting...' : 'Export PDF'}</span>
+          </button>
+
           <button
             onClick={handleCopyText}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-card hover:bg-dark-hover border border-dark-border text-xs text-gray-300 hover:text-white transition-colors cursor-pointer"
@@ -359,41 +404,51 @@ Verified by: ${mom.verified_by || 'Domain Lead / Master Admin'}
                         {item.due_date}
                       </td>
                       <td className="p-2.5 text-center">
-                        {canEdit && onUpdateTaskStatus ? (
-                          <select
-                            value={item.status}
-                            onChange={(e) =>
-                              onUpdateTaskStatus(
-                                item.id,
-                                e.target.value as 'Pending' | 'In Progress' | 'Completed'
-                              )
-                            }
-                            className={`print:hidden text-[11px] px-2 py-0.5 rounded font-bold border cursor-pointer focus:outline-none transition-colors ${
-                              item.status === 'Completed'
-                                ? 'bg-status-success/20 text-status-success border-status-success/40'
-                                : item.status === 'In Progress'
-                                ? 'bg-blue-500/20 text-blue-400 border-blue-500/40'
-                                : 'bg-amber-500/20 text-status-late border-amber-500/40'
-                            }`}
-                          >
-                            <option value="Pending" className="bg-[#171c26] text-amber-400">Pending</option>
-                            <option value="In Progress" className="bg-[#171c26] text-blue-400">In Progress</option>
-                            <option value="Completed" className="bg-[#171c26] text-status-success">Completed</option>
-                          </select>
-                        ) : null}
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase print:border print:border-black ${
-                            canEdit && onUpdateTaskStatus ? 'hidden print:inline-block' : ''
-                          } ${
-                            item.status === 'Completed'
-                              ? 'bg-status-success/20 text-status-success print:bg-transparent print:text-black'
-                              : item.status === 'In Progress'
-                              ? 'bg-blue-500/20 text-blue-400 print:bg-transparent print:text-black'
-                              : 'bg-amber-500/20 text-status-late print:bg-transparent print:text-black'
-                          }`}
-                        >
-                          {item.status}
-                        </span>
+                        {(() => {
+                          const canChangeThisTask = Boolean(
+                            onUpdateTaskStatus &&
+                              (canUpdateTask ? canUpdateTask(item) : canEdit || canUpdateActionItem(item, session))
+                          );
+                          return (
+                            <>
+                              {canChangeThisTask && onUpdateTaskStatus ? (
+                                <select
+                                  value={item.status}
+                                  onChange={(e) =>
+                                    onUpdateTaskStatus(
+                                      item.id,
+                                      e.target.value as 'Pending' | 'In Progress' | 'Completed'
+                                    )
+                                  }
+                                  className={`print:hidden text-[11px] px-2 py-0.5 rounded font-bold border cursor-pointer focus:outline-none transition-colors ${
+                                    item.status === 'Completed'
+                                      ? 'bg-status-success/20 text-status-success border-status-success/40'
+                                      : item.status === 'In Progress'
+                                      ? 'bg-blue-500/20 text-blue-400 border-blue-500/40'
+                                      : 'bg-amber-500/20 text-status-late border-amber-500/40'
+                                  }`}
+                                >
+                                  <option value="Pending" className="bg-[#171c26] text-amber-400">To Do (Pending)</option>
+                                  <option value="In Progress" className="bg-[#171c26] text-blue-400">In Progress</option>
+                                  <option value="Completed" className="bg-[#171c26] text-status-success">Completed</option>
+                                </select>
+                              ) : null}
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase print:border print:border-black ${
+                                  canChangeThisTask ? 'hidden print:inline-block' : ''
+                                } ${
+                                  item.status === 'Completed'
+                                    ? 'bg-status-success/20 text-status-success print:bg-transparent print:text-black'
+                                    : item.status === 'In Progress'
+                                    ? 'bg-blue-500/20 text-blue-400 print:bg-transparent print:text-black'
+                                    : 'bg-amber-500/20 text-status-late print:bg-transparent print:text-black'
+                                }`}
+                              >
+                                {item.status}
+                              </span>
+                            </>
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))

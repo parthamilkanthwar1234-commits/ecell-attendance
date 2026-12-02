@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users,
@@ -12,6 +12,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Activity,
+  ExternalLink,
+  Download,
+  MessageCircle,
 } from 'lucide-react';
 import {
   BarChart,
@@ -26,7 +29,9 @@ import {
 } from 'recharts';
 import { useApp } from '../context/AppContext';
 import { AttendanceStatus } from '../types';
-import { formatDate, getStatusBgColor, getStatusLabel } from '../lib/utils';
+import { formatDate, getStatusBgColor, getStatusLabel, getLocalTodayIso, getLocalDateOffsetIso } from '../lib/utils';
+import { createGoogleCalendarUrl, downloadIcsFile } from '../utils/calendarSync';
+import LowAttendanceModal from '../components/attendance/LowAttendanceModal';
 
 // ─── Recharts shared style constants ─────────────────────────────────────────
 
@@ -70,10 +75,11 @@ const COLOR_MAP: Record<string, { bg: string; text: string; iconBg: string }> = 
 
 export default function Dashboard() {
   const {
-    state: { members, sessions, records, settings },
+    state: { members, sessions, records, settings, auth },
     getMemberAttendancePercentage,
     getOverallAttendancePercentage,
   } = useApp();
+  const user = auth.user;
 
   // Active members
   const activeMembers = useMemo(
@@ -103,14 +109,29 @@ export default function Dashboard() {
   const lateToday = countByStatus('late');
   const overallPct = getOverallAttendancePercentage();
 
-  // Upcoming sessions
+  const [isLowAttendanceModalOpen, setIsLowAttendanceModalOpen] = useState(false);
+
+  const todayIso = getLocalTodayIso();
+  const tomorrowIso = getLocalDateOffsetIso(1);
+
+  // Upcoming sessions (filter out stale past dates so reminder reflects actual upcoming/today meetings)
   const upcomingSessions = useMemo(
     () =>
       sessions
-        .filter((s) => s.status.toLowerCase() === 'scheduled' || s.status.toLowerCase() === 'upcoming')
-        .sort((a, b) => a.date.localeCompare(b.date)),
-    [sessions],
+        .filter((s) => {
+          const st = s.status.toLowerCase();
+          return (
+            (st === 'scheduled' || st === 'upcoming' || st === 'in progress') &&
+            s.date >= todayIso
+          );
+        })
+        .sort((a, b) => a.date.localeCompare(b.date) || (a.start_time || '').localeCompare(b.start_time || '')),
+    [sessions, todayIso],
   );
+
+  const nextUpcomingMeeting = upcomingSessions[0] || null;
+  const isMeetingToday = Boolean(nextUpcomingMeeting && nextUpcomingMeeting.date === todayIso);
+  const isMeetingTomorrow = Boolean(nextUpcomingMeeting && nextUpcomingMeeting.date === tomorrowIso);
 
   // Recent activity – last 10 records sorted by created_at desc, enriched
   const recentActivity = useMemo(() => {
@@ -280,6 +301,68 @@ export default function Dashboard() {
           Welcome back! Here&apos;s your attendance overview.
         </p>
       </div>
+
+      {/* ── Upcoming Meeting Reminder Banner ── */}
+      {nextUpcomingMeeting && (
+        <div className="p-4 rounded-xl bg-gradient-to-r from-blue-950/60 via-indigo-950/40 to-dark-card border border-blue-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg shadow-blue-900/10">
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400 flex-shrink-0">
+              <Calendar className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className={`text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded border ${
+                  isMeetingToday
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse'
+                    : isMeetingTomorrow
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-blue-500/20 text-blue-300 border-blue-500/30'
+                }`}>
+                  {isMeetingToday ? '⚡ Meeting Today' : isMeetingTomorrow ? 'Tomorrow' : 'Upcoming Session'}
+                </span>
+                <span className="text-xs text-gray-300 font-mono">
+                  {formatDate(nextUpcomingMeeting.date)} ({nextUpcomingMeeting.start_time} - {nextUpcomingMeeting.end_time})
+                </span>
+              </div>
+              <h3 className="text-sm font-bold text-white mt-1">
+                {nextUpcomingMeeting.name} — <span className="text-gray-300 font-normal text-xs">{nextUpcomingMeeting.domain}</span>
+              </h3>
+              <p className="text-xs text-gray-400 mt-0.5 flex items-center gap-1.5">
+                <MapPin className="h-3 w-3 text-gray-500" />
+                <span>{nextUpcomingMeeting.location}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={() => window.open(createGoogleCalendarUrl(nextUpcomingMeeting), '_blank')}
+              className="px-3 py-1.5 rounded-lg bg-dark-bg hover:bg-dark-hover border border-dark-border text-xs text-gray-200 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Add event to Google Calendar"
+            >
+              <ExternalLink className="h-3 w-3 text-blue-400" />
+              <span>Google Calendar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadIcsFile(nextUpcomingMeeting)}
+              className="px-3 py-1.5 rounded-lg bg-dark-bg hover:bg-dark-hover border border-dark-border text-xs text-gray-200 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Download iCalendar file (.ics)"
+            >
+              <Download className="h-3 w-3 text-emerald-400" />
+              <span>.ics Invite</span>
+            </button>
+            <Link
+              to={`/sessions/${nextUpcomingMeeting.id}`}
+              className="px-3.5 py-1.5 rounded-lg bg-accent-primary hover:bg-blue-600 text-white font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              <span>View Details</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* ── 1. Top Stats Row ─────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
@@ -519,11 +602,22 @@ export default function Dashboard() {
 
           {/* c) Low Attendance Alert */}
           <div className="rounded-xl border border-dark-border bg-dark-card">
-            <div className="border-b border-dark-border px-5 py-4">
+            <div className="border-b border-dark-border px-5 py-4 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-sm font-semibold">
                 <AlertTriangle className="h-4 w-4 text-status-late" />
-                Low Attendance Alert
+                <span>Low Attendance Alert</span>
               </h2>
+              {lowAttendanceMembers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsLowAttendanceModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs text-accent-light hover:underline font-semibold cursor-pointer"
+                  title="Open WhatsApp alert sender"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>WhatsApp Notices ({lowAttendanceMembers.length})</span>
+                </button>
+              )}
             </div>
             {lowAttendanceMembers.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-1 py-10 text-status-success">
@@ -612,6 +706,15 @@ export default function Dashboard() {
           </ResponsiveContainer>
         )}
       </div>
+
+      {/* Low Attendance Warning & WhatsApp Notice Modal */}
+      <LowAttendanceModal
+        isOpen={isLowAttendanceModalOpen}
+        onClose={() => setIsLowAttendanceModalOpen(false)}
+        defaultDomain={
+          user?.role === 'lead_admin' || user?.role === 'co_lead' ? user.domain : 'ALL'
+        }
+      />
     </div>
   );
 }

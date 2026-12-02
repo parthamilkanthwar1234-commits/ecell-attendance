@@ -109,6 +109,19 @@ export function exportToCSV(data: Record<string, unknown>[], filename: string): 
   URL.revokeObjectURL(link.href);
 }
 
+export function getLocalDateOffsetIso(daysOffset: number = 0): string {
+  const now = new Date();
+  now.setDate(now.getDate() + daysOffset);
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getLocalTodayIso(): string {
+  return getLocalDateOffsetIso(0);
+}
+
 export function debounce<T extends (...args: unknown[]) => unknown>(
   func: T,
   wait: number

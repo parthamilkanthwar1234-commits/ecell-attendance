@@ -13,6 +13,7 @@ import UserManagement from './pages/UserManagement';
 import AttendanceHistory from './pages/AttendanceHistory';
 import AnalyticsReports from './pages/AnalyticsReports';
 import Settings from './pages/Settings';
+import TasksBoard from './pages/TasksBoard';
 import Login from './pages/Login';
 import CheckIn from './pages/CheckIn';
 import ScanQR from './pages/ScanQR';
@@ -51,6 +52,7 @@ export default function App() {
             <Route path="attendance/mark" element={<MarkAttendance />} />
             <Route path="sessions" element={<MeetingsEvents />} />
             <Route path="sessions/:id" element={<SessionDetails />} />
+            <Route path="tasks" element={<TasksBoard />} />
             <Route path="attendance/history" element={<AttendanceHistory />} />
             <Route path="analytics" element={<AnalyticsReports />} />
             <Route path="audit-logs" element={<AuditLogs />} />

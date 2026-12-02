@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Menu, Shield, RefreshCw, CloudCheck, Check, KeyRound } from 'lucide-react';
+import { Menu, RefreshCw, KeyRound } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import Sidebar from './Sidebar';
 import Toast from '../ui/Toast';
+import NotificationsBell from './NotificationsBell';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 
 const pageTitles: Record<string, string> = {
@@ -12,6 +13,7 @@ const pageTitles: Record<string, string> = {
   '/members': 'Team Members Management',
   '/attendance/mark': 'Mark & Record Attendance',
   '/sessions': 'Meetings & Events Schedule',
+  '/tasks': 'Action Items & Task Board',
   '/attendance/history': 'Attendance Audit History',
   '/analytics': 'Analytics & Statistical Reports',
   '/audit-logs': 'Attendance Audit Trail',
@@ -73,6 +75,8 @@ export default function Layout() {
 
           {/* Right side user badge & Cloud Sync */}
           <div className="flex items-center gap-2.5">
+            {user && <NotificationsBell />}
+
             <button
               onClick={handleManualSync}
               disabled={isSyncing}

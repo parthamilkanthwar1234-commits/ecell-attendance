@@ -19,6 +19,8 @@ import {
   FileSpreadsheet,
   QrCode,
   Zap,
+  Download,
+  ExternalLink,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AttendanceSession, SessionType, ECellDomain, SessionStatus } from '../types';
@@ -27,6 +29,7 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import Modal from '../components/ui/Modal';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import { SessionQRModal } from '../components/qr/SessionQRModal';
+import { createGoogleCalendarUrl, downloadIcsFile } from '../utils/calendarSync';
 
 const DOMAIN_OPTIONS: ECellDomain[] = [
   'Event Production & Curation',
@@ -566,6 +569,29 @@ export default function MeetingsEvents() {
                           {mom ? 'MoM Uploaded' : session.status === 'Completed' ? 'MoM Pending' : session.status}
                         </span>
 
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            window.open(createGoogleCalendarUrl(session), '_blank');
+                          }}
+                          className="p-1 rounded text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 transition-colors"
+                          title="Add to Google Calendar"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            downloadIcsFile(session);
+                          }}
+                          className="p-1 rounded text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition-colors"
+                          title="Download Calendar Invite (.ics)"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+
                         {userCanManage && (
                           <button
                             onClick={(e) => handleOpenEdit(session, e)}
@@ -772,6 +798,28 @@ export default function MeetingsEvents() {
                       </td>
                       <td className="p-3.5 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              window.open(createGoogleCalendarUrl(session), '_blank');
+                            }}
+                            className="p-1 rounded text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 transition-colors"
+                            title="Add to Google Calendar"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              downloadIcsFile(session);
+                            }}
+                            className="p-1 rounded text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition-colors"
+                            title="Download Calendar Invite (.ics)"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </button>
                           {canDeleteSession(session) && (
                             <button
                               onClick={(e) => {

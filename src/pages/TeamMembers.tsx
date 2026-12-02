@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   Lock,
   RefreshCw,
+  AlertTriangle,
+  MessageCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { Member, MemberRole, ECellDomain, UserAccount } from '../types';
@@ -25,6 +27,12 @@ import { DEFAULT_PASSWORD } from '../lib/demoData';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import Modal from '../components/ui/Modal';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
+import LowAttendanceModal from '../components/attendance/LowAttendanceModal';
+import {
+  buildLowAttendanceNoticeText,
+  buildMailtoAlertUrl,
+  buildWhatsAppAlertUrl,
+} from '../utils/attendanceAlerts';
 
 const DOMAINS: ECellDomain[] = [
   'Event Production & Curation',
@@ -97,6 +105,24 @@ export default function TeamMembers() {
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [memberToDelete, setMemberToDelete] = useState<Member | null>(null);
   const [viewingMember, setViewingMember] = useState<Member | null>(null);
+  const [isLowAttendanceModalOpen, setIsLowAttendanceModalOpen] = useState(false);
+
+  const canSendLowAttendanceAlerts =
+    user?.role === 'master_admin' ||
+    user?.role === 'president' ||
+    user?.role === 'general_secretary' ||
+    user?.role === 'lead_admin' ||
+    user?.role === 'co_lead';
+
+  const lowAttendanceCount = useMemo(() => {
+    const threshold = settings.low_attendance_threshold || 75;
+    return members
+      .filter((m) => m.status === 'active')
+      .filter((m) => {
+        const pct = getMemberAttendancePercentage(m.id);
+        return pct !== null && pct < threshold;
+      }).length;
+  }, [members, getMemberAttendancePercentage, settings.low_attendance_threshold]);
 
   // Form State
   const leadDomain: ECellDomain =
@@ -489,6 +515,18 @@ export default function TeamMembers() {
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          {canSendLowAttendanceAlerts && lowAttendanceCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsLowAttendanceModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-status-absent/15 hover:bg-status-absent/25 border border-status-absent/30 text-status-absent font-semibold text-xs transition-colors cursor-pointer"
+              title="View low attendance members & send WhatsApp/Email warnings"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>Low Attendance ({lowAttendanceCount})</span>
+            </button>
+          )}
+
           <button
             onClick={async () => {
               setIsSyncing(true);
@@ -941,11 +979,96 @@ export default function TeamMembers() {
               </div>
               <div className="text-right">
                 <span className="text-xs text-gray-500 block">Attendance</span>
-                <span className="text-2xl font-black text-status-success">
-                  {getMemberAttendancePercentage(viewingMember.id) ?? 'N/A'}%
-                </span>
+                {(() => {
+                  const viewingPct = getMemberAttendancePercentage(viewingMember.id);
+                  const isLow = viewingPct !== null && viewingPct < (settings.low_attendance_threshold || 75);
+                  return (
+                    <span className={`text-2xl font-black ${isLow ? 'text-status-absent' : 'text-status-success'}`}>
+                      {viewingPct ?? 'N/A'}%
+                    </span>
+                  );
+                })()}
               </div>
             </div>
+
+            {(() => {
+              const threshold = settings.low_attendance_threshold || 75;
+              const viewingPct = getMemberAttendancePercentage(viewingMember.id);
+              if (viewingPct === null || viewingPct >= threshold || !canSendLowAttendanceAlerts) {
+                return null;
+              }
+              const applicable = memberHistory.filter(
+                (r) => r.status !== 'excused' && r.status !== 'unmarked'
+              );
+              const attended = applicable.filter(
+                (r) => r.status === 'present' || r.status === 'late'
+              ).length;
+              const senderName = user?.full_name || 'E-Cell Leadership';
+              const senderRole = user?.role ? user.role.replace('_', ' ').toUpperCase() : 'COORDINATOR';
+
+              return (
+                <div className="p-3.5 bg-status-absent/10 border border-status-absent/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs text-red-200">
+                    <AlertTriangle className="h-4 w-4 text-status-absent flex-shrink-0" />
+                    <span>
+                      Attendance is below the <strong>{threshold}%</strong> requirement ({attended}/{applicable.length} sessions).
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {(() => {
+                      const mailtoUrl = buildMailtoAlertUrl({
+                        member: viewingMember,
+                        pct: viewingPct,
+                        attended,
+                        total: applicable.length,
+                        threshold,
+                        senderName,
+                        senderRole,
+                      });
+                      if (!mailtoUrl) return null;
+                      return (
+                        <a
+                          href={mailtoUrl}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 font-semibold text-xs cursor-pointer"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          <span>Email Alert</span>
+                        </a>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const params = {
+                          member: viewingMember,
+                          pct: viewingPct,
+                          attended,
+                          total: applicable.length,
+                          threshold,
+                          senderName,
+                          senderRole,
+                        };
+                        const waUrl = buildWhatsAppAlertUrl(params);
+                        if (waUrl) {
+                          window.open(waUrl, '_blank', 'noopener,noreferrer');
+                        } else {
+                          navigator.clipboard.writeText(buildLowAttendanceNoticeText(params));
+                          addToast({
+                            type: 'info',
+                            title: 'Phone Missing',
+                            message: 'Warning notice copied to clipboard.',
+                          });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs cursor-pointer"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>WhatsApp Alert</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <h4 className="text-xs font-bold uppercase tracking-wider text-white mb-2">
@@ -993,6 +1116,15 @@ export default function TeamMembers() {
           </div>
         </Modal>
       )}
+
+      {/* Low Attendance Notice Modal */}
+      <LowAttendanceModal
+        isOpen={isLowAttendanceModalOpen}
+        onClose={() => setIsLowAttendanceModalOpen(false)}
+        defaultDomain={
+          user?.role === 'lead_admin' || user?.role === 'co_lead' ? user.domain : 'ALL'
+        }
+      />
     </div>
   );
 }

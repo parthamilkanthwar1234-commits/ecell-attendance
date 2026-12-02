@@ -27,6 +27,7 @@ import {
   Smartphone,
   Zap,
   Edit3,
+  ExternalLink,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -43,6 +44,7 @@ import { MoMEditorModal } from '../components/mom/MoMEditorModal';
 import { SessionQRModal } from '../components/qr/SessionQRModal';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import Modal from '../components/ui/Modal';
+import { createGoogleCalendarUrl, downloadIcsFile } from '../utils/calendarSync';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 
 export default function SessionDetails() {
@@ -58,6 +60,7 @@ export default function SessionDetails() {
     canManageSession,
     canDeleteSession,
     canUploadMoM,
+    canUpdateActionItem,
     syncFromCloud,
     getApplicableMembersForSession,
     getSessionMoM,
@@ -510,6 +513,26 @@ export default function SessionDetails() {
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          <button
+            type="button"
+            onClick={() => window.open(createGoogleCalendarUrl(session), '_blank')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-dark-card hover:bg-dark-hover border border-dark-border text-gray-200 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
+            title="Add meeting to Google Calendar"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
+            <span>Google Cal</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => downloadIcsFile(session)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-dark-card hover:bg-dark-hover border border-dark-border text-gray-200 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
+            title="Download iCalendar Reminder (.ics)"
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-400" />
+            <span>.ics Invite</span>
+          </button>
+
           {canDeleteSession(session) && (
             <button
               onClick={() => setIsDeleteConfirmOpen(true)}
@@ -1065,7 +1088,7 @@ export default function SessionDetails() {
                 </div>
 
                 <div className="flex items-center gap-2 self-end sm:self-auto">
-                  {userCanUploadMoM ? (
+                  {canUpdateActionItem(item, session) ? (
                     <select
                       value={item.status}
                       onChange={(e) =>
@@ -1082,7 +1105,7 @@ export default function SessionDetails() {
                           : 'bg-dark-card text-gray-300 border-dark-border'
                       }`}
                     >
-                      <option value="Pending" className="bg-[#171c26] text-gray-300">Pending</option>
+                      <option value="Pending" className="bg-[#171c26] text-gray-300">To Do (Pending)</option>
                       <option value="In Progress" className="bg-[#171c26] text-amber-400">In Progress</option>
                       <option value="Completed" className="bg-[#171c26] text-status-success">Completed</option>
                     </select>

@@ -7,6 +7,7 @@ import {
   ToastMessage,
   UserAccount,
   MeetingMinutes,
+  ActionItem,
   AuditLog,
   ECellDomain,
   UserRole,
@@ -574,6 +575,12 @@ interface AppContextType {
   getMemberAttendancePercentage: (memberId: string) => number | null;
   getOverallAttendancePercentage: (domainFilter?: ECellDomain | 'ALL') => number | null;
   getSessionMoM: (sessionId: string) => MeetingMinutes | undefined;
+  canUpdateActionItem: (item: ActionItem, session?: AttendanceSession) => boolean;
+  updateTaskStatus: (
+    sessionId: string,
+    taskId: string,
+    newStatus: 'Pending' | 'In Progress' | 'Completed'
+  ) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -1276,6 +1283,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [state.userAccounts, state.auth.user]
   );
 
+  const canUpdateActionItem = useCallback(
+    (item: ActionItem, session?: AttendanceSession): boolean => {
+      if (!user) return false;
+      if (user.role === 'master_admin') return true;
+      if (session && canUploadMoM(session)) return true;
+
+      const assignee = (item.assigned_to_name || '').toLowerCase().trim();
+      const uFull = (user.full_name || '').toLowerCase().trim();
+      const uName = (user.username || '').toLowerCase().trim();
+      const uFirst = uFull.split(/\s+/)[0] || '';
+      const uDomain = (user.domain || '').toLowerCase().trim();
+
+      if (assignee) {
+        if (uFull && assignee.includes(uFull)) return true;
+        if (uFull && uFull.includes(assignee) && assignee.length >= 4) return true;
+        if (uName && assignee.includes(uName)) return true;
+        if (uFirst.length >= 3 && assignee.split(/[\s,/&]+/).includes(uFirst)) return true;
+        if (
+          uDomain &&
+          (assignee.includes(uDomain) ||
+            assignee === 'all' ||
+            assignee === 'everyone' ||
+            assignee === 'team')
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    },
+    [user, canUploadMoM]
+  );
+
+  const updateTaskStatus = useCallback(
+    async (
+      sessionId: string,
+      taskId: string,
+      newStatus: 'Pending' | 'In Progress' | 'Completed'
+    ): Promise<boolean> => {
+      const mom = state.momDocuments.find((m) => m.session_id === sessionId);
+      const session = state.sessions.find((s) => s.id === sessionId);
+      if (!mom || !session) return false;
+
+      const updatedActionItems = (mom.action_items || []).map((item) =>
+        item.id === taskId ? { ...item, status: newStatus } : item
+      );
+
+      const updatedMoM: MeetingMinutes = {
+        ...mom,
+        action_items: updatedActionItems,
+        updated_at: new Date().toISOString(),
+      };
+
+      try {
+        const momPayload = JSON.stringify(updatedMoM);
+        const cleanDesc = session.description && session.description.includes('__ECELL_MOM__:')
+          ? session.description.split('__ECELL_MOM__:')[0].trim()
+          : (session.description || '').trim();
+
+        const updatedDescription = cleanDesc
+          ? `${cleanDesc}\n\n__ECELL_MOM__:${momPayload}`
+          : `__ECELL_MOM__:${momPayload}`;
+
+        const updatedSession: AttendanceSession = {
+          ...session,
+          description: updatedDescription,
+          updated_at: new Date().toISOString(),
+        };
+
+        if (isSupabaseConfigured() && supabase) {
+          const { error: sessErr } = await supabase
+            .from('sessions')
+            .update({
+              description: updatedSession.description,
+              updated_at: updatedSession.updated_at,
+            })
+            .eq('id', session.id);
+          if (sessErr) console.error('Cloud task status update error:', sessErr);
+        }
+
+        dispatch({ type: 'UPDATE_SESSION', payload: updatedSession });
+        dispatch({ type: 'UPDATE_MOM', payload: updatedMoM });
+
+        addToast({
+          type: 'success',
+          title: 'Task Status Updated',
+          message: `Task marked as "${newStatus}" and synced across devices.`,
+        });
+        return true;
+      } catch (err) {
+        console.error('Error updating task status:', err);
+        addToast({
+          type: 'error',
+          title: 'Update Failed',
+          message: 'Could not sync task status. Please check your network.',
+        });
+        return false;
+      }
+    },
+    [state.momDocuments, state.sessions, addToast, dispatch]
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -1307,6 +1416,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         getSessionMoM,
         getMemberAttendancePercentage,
         getOverallAttendancePercentage,
+        canUpdateActionItem,
+        updateTaskStatus,
       }}
     >
       {children}

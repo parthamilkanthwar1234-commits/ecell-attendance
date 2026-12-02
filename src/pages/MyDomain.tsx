@@ -1,27 +1,35 @@
-import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import {
-  Layers,
   Calendar,
   CheckCircle2,
   XCircle,
   Clock,
   FileText,
   Download,
-  Eye,
   ChevronRight,
   TrendingUp,
-  UserCheck,
-  Building
+  AlertTriangle,
+  ExternalLink,
+  CheckSquare,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatDate, getStatusBgColor, getStatusLabel } from '../lib/utils';
+import { formatDate, getStatusBgColor, getStatusLabel, getLocalTodayIso } from '../lib/utils';
+import { createGoogleCalendarUrl, downloadIcsFile } from '../utils/calendarSync';
 
 export default function MyDomain() {
   const navigate = useNavigate();
-  const { state, addToast } = useApp();
+  const {
+    state,
+    getMemberAttendancePercentage,
+    updateTaskStatus,
+    canUpdateActionItem,
+  } = useApp();
   const { user } = state.auth;
   const userDomain = user?.domain || 'Event Production & Curation';
+  const threshold = state.settings.low_attendance_threshold || 75;
+  const todayIso = getLocalTodayIso();
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
 
   // Find linked member profile strictly by username, email, or exact name
   const linkedMember = useMemo(() => {
@@ -47,11 +55,20 @@ export default function MyDomain() {
           (user?.role !== 'member' && s.domain === 'Core Leads')
       )
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [state.sessions, userDomain]);
+  }, [state.sessions, userDomain, user?.role]);
 
   const upcomingSessions = useMemo(
-    () => relevantSessions.filter((s) => s.status === 'Scheduled'),
-    [relevantSessions]
+    () =>
+      relevantSessions
+        .filter((s) => {
+          const st = s.status.toLowerCase();
+          return (
+            (st === 'scheduled' || st === 'upcoming' || st === 'in progress') &&
+            s.date >= todayIso
+          );
+        })
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [relevantSessions, todayIso]
   );
   const completedSessions = useMemo(
     () => relevantSessions.filter((s) => s.status === 'Completed'),
@@ -68,27 +85,88 @@ export default function MyDomain() {
     return new Map(userAttendanceRecords.map((r) => [r.session_id, r]));
   }, [userAttendanceRecords]);
 
-  // Attendance Rate calculation
+  // Attendance Rate calculation (matches overall system percentage excluding excused & unmarked)
   const personalAttendanceStats = useMemo(() => {
     const totalMeetingsHeld = completedSessions.length;
-    const attended = userAttendanceRecords.filter(
+    const applicable = userAttendanceRecords.filter(
+      (r) => r.status !== 'excused' && r.status !== 'unmarked'
+    );
+    const attended = applicable.filter(
       (r) => r.status === 'present' || r.status === 'late'
     ).length;
-    const directAbsent = userAttendanceRecords.filter((r) => r.status === 'absent').length;
-    const missed = Math.max(directAbsent, totalMeetingsHeld - attended);
-    const pct = totalMeetingsHeld > 0
-      ? Math.round((attended / totalMeetingsHeld) * 100)
-      : userAttendanceRecords.length > 0
-      ? Math.round((attended / userAttendanceRecords.length) * 100)
-      : 0;
+    const missed = applicable.filter((r) => r.status === 'absent').length;
+
+    const linkedPct = linkedMember ? getMemberAttendancePercentage(linkedMember.id) : null;
+    const pct =
+      linkedPct !== null
+        ? linkedPct
+        : totalMeetingsHeld > 0
+        ? Math.round((attended / totalMeetingsHeld) * 100)
+        : null;
 
     return {
       totalMeetingsHeld,
       attended,
       missed,
+      applicableCount: applicable.length,
       pct,
     };
-  }, [completedSessions.length, userAttendanceRecords]);
+  }, [completedSessions.length, userAttendanceRecords, linkedMember, getMemberAttendancePercentage]);
+
+  // Action items assigned to this member from MoMs
+  const myAssignedTasks = useMemo(() => {
+    if (!user) return [];
+    const sessionMap = new Map(state.sessions.map((s) => [s.id, s]));
+    const uFull = (user.full_name || '').toLowerCase().trim();
+    const uName = (user.username || '').toLowerCase().trim();
+    const uFirst = uFull.split(/\s+/)[0] || '';
+
+    const tasks: Array<{
+      id: string;
+      task: string;
+      assigned_to_name: string;
+      due_date: string;
+      status: 'Pending' | 'In Progress' | 'Completed';
+      sessionId: string;
+      sessionName: string;
+      domain: string;
+      isOverdue: boolean;
+      canUpdate: boolean;
+    }> = [];
+
+    (state.momDocuments || []).forEach((mom) => {
+      const sess = sessionMap.get(mom.session_id);
+      (mom.action_items || []).forEach((item) => {
+        const assignee = (item.assigned_to_name || '').toLowerCase().trim();
+        const isAssignedToMe = Boolean(
+          assignee &&
+            ((uFull && assignee.includes(uFull)) ||
+              (uFull && uFull.includes(assignee) && assignee.length >= 4) ||
+              (uName && assignee.includes(uName)) ||
+              (uFirst.length >= 3 && assignee.split(/[\s,/&]+/).includes(uFirst)))
+        );
+
+        if (isAssignedToMe) {
+          const isOverdue =
+            item.status !== 'Completed' && Boolean(item.due_date && item.due_date < todayIso);
+          tasks.push({
+            ...item,
+            sessionId: mom.session_id,
+            sessionName: sess?.name || mom.document_name || 'Meeting',
+            domain: mom.domain || sess?.domain || userDomain,
+            isOverdue,
+            canUpdate: canUpdateActionItem(item, sess),
+          });
+        }
+      });
+    });
+
+    return tasks.sort((a, b) => {
+      if (a.status === 'Completed' && b.status !== 'Completed') return 1;
+      if (a.status !== 'Completed' && b.status === 'Completed') return -1;
+      return (a.due_date || '9999-12-31').localeCompare(b.due_date || '9999-12-31');
+    });
+  }, [state.momDocuments, state.sessions, user, todayIso, userDomain, canUpdateActionItem]);
 
   return (
     <div className="space-y-6">
@@ -114,18 +192,47 @@ export default function MyDomain() {
             </span>
             <span
               className={`text-2xl font-black ${
-                personalAttendanceStats.pct >= 75
+                personalAttendanceStats.pct === null
+                  ? 'text-gray-300'
+                  : personalAttendanceStats.pct >= threshold
                   ? 'text-status-success'
                   : personalAttendanceStats.pct >= 50
                   ? 'text-status-late'
                   : 'text-status-absent'
               }`}
             >
-              {personalAttendanceStats.pct}%
+              {personalAttendanceStats.pct !== null ? `${personalAttendanceStats.pct}%` : '—'}
             </span>
           </div>
         </div>
       </div>
+
+      {/* Low Attendance Personal Warning Banner */}
+      {personalAttendanceStats.applicableCount > 0 &&
+        personalAttendanceStats.pct !== null &&
+        personalAttendanceStats.pct < threshold && (
+          <div className="p-4 rounded-xl bg-status-absent/10 border border-status-absent/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-status-absent flex-shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-status-absent">
+                  Low Attendance Warning ({personalAttendanceStats.pct}% — Below {threshold}% Required)
+                </h3>
+                <p className="text-xs text-gray-300 mt-0.5">
+                  You have attended {personalAttendanceStats.attended} of {personalAttendanceStats.applicableCount}{' '}
+                  recorded sessions. Maintain at least {threshold}% attendance to remain eligible for official
+                  certificates and Letters of Recommendation (LORs).
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/attendance/history"
+              className="px-3.5 py-2 rounded-lg bg-status-absent/20 hover:bg-status-absent/30 border border-status-absent/40 text-xs font-semibold text-red-200 whitespace-nowrap self-end sm:self-auto"
+            >
+              Inspect History
+            </Link>
+          </div>
+        )}
 
       {/* 4 Attendance & Domain Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -167,19 +274,108 @@ export default function MyDomain() {
           </div>
           <div
             className={`text-3xl font-extrabold mt-3 ${
-              personalAttendanceStats.pct >= 75
+              personalAttendanceStats.pct === null
+                ? 'text-gray-300'
+                : personalAttendanceStats.pct >= threshold
                 ? 'text-status-success'
                 : personalAttendanceStats.pct >= 50
                 ? 'text-status-late'
                 : 'text-status-absent'
             }`}
           >
-            {personalAttendanceStats.pct}%
+            {personalAttendanceStats.pct !== null ? `${personalAttendanceStats.pct}%` : '—'}
           </div>
           <p className="text-xs text-gray-500 mt-1">
-            {personalAttendanceStats.pct >= 75 ? 'Above 75% required' : 'Below 75% threshold'}
+            {personalAttendanceStats.pct === null
+              ? 'No attendance marked yet'
+              : personalAttendanceStats.pct >= threshold
+              ? `Above ${threshold}% required`
+              : `Below ${threshold}% threshold`}
           </p>
         </div>
+      </div>
+
+      {/* ─── MY ASSIGNED ACTION ITEMS ─────────────────────────────────────────── */}
+      <div className="bg-dark-card border border-dark-border rounded-xl p-5 shadow-sm space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+            <CheckSquare className="h-4 w-4 text-accent-light" />
+            <span>My Assigned Action Items ({myAssignedTasks.length})</span>
+          </h2>
+          <Link
+            to="/tasks"
+            className="text-xs text-accent-light hover:underline font-semibold flex items-center gap-1"
+          >
+            <span>Open Task Board</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        {myAssignedTasks.length === 0 ? (
+          <p className="text-xs text-gray-500 p-4 bg-dark-bg rounded-lg border border-dark-border text-center">
+            No MoM action items are currently assigned to you.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {myAssignedTasks.map((t) => (
+              <div
+                key={`${t.sessionId}-${t.id}`}
+                className="p-3 bg-dark-bg rounded-xl border border-dark-border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-white">{t.task}</span>
+                    {t.isOverdue && (
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-status-absent/20 text-status-absent border border-status-absent/30">
+                        Overdue
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-gray-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                    <Link
+                      to={`/sessions/${t.sessionId}`}
+                      className="text-accent-light hover:underline"
+                    >
+                      {t.sessionName}
+                    </Link>
+                    <span>•</span>
+                    <span className="font-mono">Due: {t.due_date || 'TBD'}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 self-end sm:self-auto flex-shrink-0">
+                  <select
+                    value={t.status}
+                    disabled={updatingTaskId === t.id || !t.canUpdate}
+                    onChange={async (e) => {
+                      try {
+                        setUpdatingTaskId(t.id);
+                        await updateTaskStatus(
+                          t.sessionId,
+                          t.id,
+                          e.target.value as 'Pending' | 'In Progress' | 'Completed'
+                        );
+                      } finally {
+                        setUpdatingTaskId(null);
+                      }
+                    }}
+                    className={`text-xs px-2.5 py-1 rounded-lg font-bold border cursor-pointer focus:outline-none transition-colors ${
+                      t.status === 'Completed'
+                        ? 'bg-status-success/20 text-status-success border-status-success/40'
+                        : t.status === 'In Progress'
+                        ? 'bg-blue-500/20 text-blue-400 border-blue-500/40'
+                        : 'bg-amber-500/20 text-status-late border-amber-500/40'
+                    }`}
+                  >
+                    <option value="Pending" className="bg-dark-card text-status-late">To Do (Pending)</option>
+                    <option value="In Progress" className="bg-dark-card text-blue-400">In Progress</option>
+                    <option value="Completed" className="bg-dark-card text-status-success">Completed</option>
+                  </select>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* ─── UPCOMING SESSIONS ──────────────────────────────────────────────────── */}
@@ -218,8 +414,33 @@ export default function MyDomain() {
                   </p>
                 </div>
 
-                <div className="mt-3 pt-3 border-t border-dark-border flex items-center justify-between text-xs text-gray-500">
-                  <span>Type: {session.session_type}</span>
+                <div className="mt-3 pt-3 border-t border-dark-border flex items-center justify-between text-xs text-gray-500 gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        window.open(createGoogleCalendarUrl(session), '_blank');
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-dark-card hover:bg-dark-hover border border-dark-border text-[11px] text-blue-300 transition-colors cursor-pointer"
+                      title="Add to Google Calendar"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      <span>Google Cal</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        downloadIcsFile(session);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-dark-card hover:bg-dark-hover border border-dark-border text-[11px] text-emerald-300 transition-colors cursor-pointer"
+                      title="Download Calendar Invite (.ics)"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>.ics Invite</span>
+                    </button>
+                  </div>
                   <span className="text-accent-light font-semibold flex items-center gap-1 group-hover:underline">
                     <span>View Agenda</span>
                     <ChevronRight className="h-3.5 w-3.5" />

@@ -15,6 +15,7 @@ import {
   Layers,
   QrCode,
   KeyRound,
+  CheckSquare,
   X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -51,6 +52,7 @@ export default function Sidebar({ onOpenChangePassword }: SidebarProps) {
       items.push({ label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard });
       items.push({ label: 'Leadership Overview', path: '/leadership', icon: Crown });
       items.push({ label: 'Meetings & Events', path: '/sessions', icon: Calendar });
+      items.push({ label: 'Action Items / Tasks', path: '/tasks', icon: CheckSquare });
       items.push({ label: 'Mark Attendance', path: '/attendance/mark', icon: ClipboardCheck });
       items.push({ label: 'Scan QR Check-In', path: '/scan', icon: QrCode });
       items.push({ label: 'Team Members', path: '/members', icon: Users });
@@ -64,12 +66,14 @@ export default function Sidebar({ onOpenChangePassword }: SidebarProps) {
       items.push({ label: 'Leadership Overview', path: '/leadership', icon: Crown });
       items.push({ label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard });
       items.push({ label: 'Meetings & Events', path: '/sessions', icon: Calendar });
+      items.push({ label: 'Action Items / Tasks', path: '/tasks', icon: CheckSquare });
       items.push({ label: 'Team Members', path: '/members', icon: Users });
       items.push({ label: 'Attendance History', path: '/attendance/history', icon: History });
       items.push({ label: 'Analytics & Reports', path: '/analytics', icon: BarChart3 });
     } else if (user?.role === 'lead_admin' || user?.role === 'co_lead') {
       items.push({ label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard });
       items.push({ label: 'Meetings & Events', path: '/sessions', icon: Calendar });
+      items.push({ label: 'Action Items / Tasks', path: '/tasks', icon: CheckSquare });
       items.push({ label: 'Mark Attendance', path: '/attendance/mark', icon: ClipboardCheck });
       items.push({ label: 'Scan QR Check-In', path: '/scan', icon: QrCode });
       items.push({ label: 'Team Members', path: '/members', icon: Users });
@@ -78,6 +82,7 @@ export default function Sidebar({ onOpenChangePassword }: SidebarProps) {
     } else {
       // Member
       items.push({ label: 'My Domain', path: '/my-domain', icon: Layers });
+      items.push({ label: 'Action Items / Tasks', path: '/tasks', icon: CheckSquare });
       items.push({ label: 'Scan Meeting QR', path: '/scan', icon: QrCode });
       items.push({ label: 'Meetings & Events', path: '/sessions', icon: Calendar });
       items.push({ label: 'Attendance History', path: '/attendance/history', icon: History });
