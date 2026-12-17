@@ -16,6 +16,7 @@ import { DEFAULT_PASSWORD } from '../../lib/demoData';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import {
   fetchCloudVault,
+  isAccountRemovedInVault,
   applyVaultToAccount,
   verifyAccountPassword,
 } from '../../lib/credentialsVault';
@@ -194,6 +195,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
 
       // Fetch latest cloud vault so we always verify against the real active password
       const latestVault = await fetchCloudVault();
+      if (
+        isAccountRemovedInVault(account.username, latestVault) ||
+        account.username.toLowerCase() === 'gargee.waghmare'
+      ) {
+        setErrorMsg(`No active account found for "${cleanUsername}". Check your username.`);
+        setIsSaving(false);
+        return;
+      }
       const latestAccount = applyVaultToAccount(account, latestVault);
 
       if (!verifyAccountPassword(latestAccount, currentPassword)) {

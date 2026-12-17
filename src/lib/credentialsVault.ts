@@ -11,9 +11,19 @@ export interface CredentialEntry {
   updated_by: string;
   is_custom: boolean;
   must_change_password?: boolean;
+  removed?: boolean;
 }
 
 export type CredentialsVaultMap = Record<string, CredentialEntry>;
+
+export function isAccountRemovedInVault(
+  username: string,
+  vault: CredentialsVaultMap
+): boolean {
+  const key = (username || '').toLowerCase().trim();
+  if (!key) return false;
+  return Boolean(vault[key]?.removed);
+}
 
 export function loadLocalVault(): CredentialsVaultMap {
   try {
@@ -100,17 +110,9 @@ export async function fetchCloudVault(): Promise<CredentialsVaultMap> {
   return localVault;
 }
 
-export async function saveUserCredentialToCloud(
-  username: string,
-  entry: CredentialEntry
+async function saveVaultMapToCloud(
+  updatedVault: CredentialsVaultMap
 ): Promise<{ vault: CredentialsVaultMap; cloudSynced: boolean; error?: string }> {
-  const key = username.toLowerCase().trim();
-  const latestVault = await fetchCloudVault();
-  const updatedVault: CredentialsVaultMap = {
-    ...latestVault,
-    [key]: entry,
-  };
-
   saveLocalVault(updatedVault);
 
   if (!isSupabaseConfigured() || !supabase) {
@@ -151,13 +153,51 @@ export async function saveUserCredentialToCloud(
   }
 }
 
+export async function saveUserCredentialToCloud(
+  username: string,
+  entry: CredentialEntry
+): Promise<{ vault: CredentialsVaultMap; cloudSynced: boolean; error?: string }> {
+  const key = username.toLowerCase().trim();
+  const latestVault = await fetchCloudVault();
+  const updatedVault: CredentialsVaultMap = {
+    ...latestVault,
+    [key]: {
+      ...entry,
+      removed: false,
+    },
+  };
+
+  return saveVaultMapToCloud(updatedVault);
+}
+
+export async function removeUserFromVault(
+  username: string,
+  removedBy: string
+): Promise<{ vault: CredentialsVaultMap; cloudSynced: boolean; error?: string }> {
+  const key = username.toLowerCase().trim();
+  const latestVault = await fetchCloudVault();
+  const updatedVault: CredentialsVaultMap = {
+    ...latestVault,
+    [key]: {
+      password: '',
+      updated_at: new Date().toISOString(),
+      updated_by: removedBy,
+      is_custom: false,
+      must_change_password: false,
+      removed: true,
+    },
+  };
+
+  return saveVaultMapToCloud(updatedVault);
+}
+
 export function applyVaultToAccount(
   account: UserAccount,
   vault: CredentialsVaultMap
 ): UserAccount {
   const key = account.username.toLowerCase().trim();
   const entry = vault[key];
-  if (!entry || !entry.password) return account;
+  if (!entry || entry.removed || !entry.password) return account;
 
   return {
     ...account,

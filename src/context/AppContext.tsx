@@ -31,6 +31,8 @@ import {
   parseVaultFromSession,
   mergeVaults,
   saveUserCredentialToCloud,
+  removeUserFromVault,
+  isAccountRemovedInVault,
   applyVaultToAccount,
 } from '../lib/credentialsVault';
 
@@ -83,6 +85,7 @@ type Action =
   | { type: 'ADD_AUDIT_LOG'; payload: AuditLog }
   | { type: 'UPDATE_USER_ACCOUNT'; payload: UserAccount }
   | { type: 'ADD_USER_ACCOUNT'; payload: UserAccount }
+  | { type: 'DELETE_USER_ACCOUNT'; payload: string }
   | { type: 'SET_USER_ACCOUNTS'; payload: UserAccount[] }
   | { type: 'UPDATE_SETTINGS'; payload: Partial<AppSettings> }
   | { type: 'LOGIN'; payload: UserAccount }
@@ -163,22 +166,34 @@ function initializeState(): AppState {
   // Ensure Vanshika Thakare and Ayush Deshmukh are upgraded to Master Admin in stored data
   // and apply any locally cached custom passwords immediately
   const localVault = loadLocalVault();
-  const upgradedAccounts = userAccounts.map((acc) => {
-    const base =
-      acc.username === 'vanshika.thakare' || acc.username === 'ayush.deshmukh'
-        ? { ...acc, role: 'master_admin' as UserRole }
-        : acc;
-    return applyVaultToAccount(base, localVault);
-  });
+  const upgradedAccounts = userAccounts
+    .filter(
+      (acc) =>
+        acc.username.toLowerCase() !== 'gargee.waghmare' &&
+        !isAccountRemovedInVault(acc.username, localVault)
+    )
+    .map((acc) => {
+      const base =
+        acc.username === 'vanshika.thakare' || acc.username === 'ayush.deshmukh'
+          ? { ...acc, role: 'master_admin' as UserRole }
+          : acc;
+      return applyVaultToAccount(base, localVault);
+    });
 
   const cleanSessions = sessions.filter((s) => s.id !== CREDENTIALS_VAULT_SESSION_ID);
 
-  const upgradedMembers = members.map((m) => {
-    if (m.username === 'vanshika.thakare' || m.username === 'ayush.deshmukh') {
-      return { ...m, role: 'Master Admin' as MemberRole };
-    }
-    return m;
-  });
+  const upgradedMembers = members
+    .filter(
+      (m) =>
+        m.id !== 'lead-gargee.waghmare' &&
+        (m.username || '').toLowerCase() !== 'gargee.waghmare'
+    )
+    .map((m) => {
+      if (m.username === 'vanshika.thakare' || m.username === 'ayush.deshmukh') {
+        return { ...m, role: 'Master Admin' as MemberRole };
+      }
+      return m;
+    });
 
   // Clear any legacy auth/account keys to refresh unique lead passwords and prevent automatic logins
   try {
@@ -201,11 +216,17 @@ function initializeState(): AppState {
   });
 
   if (auth.user) {
-    let updatedUser = auth.user;
-    if (updatedUser.username === 'vanshika.thakare' || updatedUser.username === 'ayush.deshmukh') {
-      updatedUser = { ...updatedUser, role: 'master_admin' };
+    const authUsername = (auth.user.username || '').toLowerCase();
+    if (authUsername === 'gargee.waghmare' || isAccountRemovedInVault(authUsername, localVault)) {
+      auth.isAuthenticated = false;
+      auth.user = null;
+    } else {
+      let updatedUser = auth.user;
+      if (updatedUser.username === 'vanshika.thakare' || updatedUser.username === 'ayush.deshmukh') {
+        updatedUser = { ...updatedUser, role: 'master_admin' };
+      }
+      auth.user = applyVaultToAccount(updatedUser, localVault);
     }
-    auth.user = applyVaultToAccount(updatedUser, localVault);
   }
 
   return {
@@ -491,6 +512,19 @@ function appReducer(state: AppState, action: Action): AppState {
     case 'ADD_USER_ACCOUNT':
       return { ...state, userAccounts: [...state.userAccounts, action.payload] };
 
+    case 'DELETE_USER_ACCOUNT': {
+      const target = action.payload.toLowerCase().trim();
+      const isCurrentUser =
+        state.auth.user && state.auth.user.username.toLowerCase().trim() === target;
+      return {
+        ...state,
+        userAccounts: state.userAccounts.filter(
+          (u) => u.username.toLowerCase().trim() !== target
+        ),
+        auth: isCurrentUser ? { isAuthenticated: false, user: null } : state.auth,
+      };
+    }
+
     case 'SET_USER_ACCOUNTS': {
       let nextAuth = state.auth;
       if (state.auth.user) {
@@ -571,6 +605,9 @@ interface AppContextType {
     newPassword: string,
     options?: { updatedBy?: string; isCustom?: boolean; mustChange?: boolean }
   ) => Promise<{ ok: boolean; cloudSynced: boolean; error?: string }>;
+  removeUserAccount: (
+    targetUser: UserAccount
+  ) => Promise<{ ok: boolean; cloudSynced: boolean; error?: string }>;
   getApplicableMembersForSession: (session: AttendanceSession) => Member[];
   getMemberAttendancePercentage: (memberId: string) => number | null;
   getOverallAttendancePercentage: (domainFilter?: ECellDomain | 'ALL') => number | null;
@@ -634,20 +671,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (memRes.data && memRes.data.length > 0) {
-        // Merge cloud members with default core leads so none are lost
+      if (!memRes.error && memRes.data && memRes.data.length > 0) {
+        // Merge cloud members with default core leads (excluding removed accounts)
         const initialCore = generateAllMembers();
         const cloudMemberIds = new Set(memRes.data.map((m: any) => m.id));
         const mergedMembers: Member[] = [...memRes.data];
         initialCore.forEach((coreMember) => {
-          if (!cloudMemberIds.has(coreMember.id)) {
+          const coreUname = (coreMember.username || '').toLowerCase();
+          if (
+            !cloudMemberIds.has(coreMember.id) &&
+            !isAccountRemovedInVault(coreUname, mergedVault)
+          ) {
             mergedMembers.push(coreMember);
           }
         });
         dispatch({ type: 'SET_MEMBERS', payload: mergedMembers });
 
-        // Synchronize User Accounts so every cloud member has a valid login across all devices
-        const coreAccounts = generateUserAccounts();
+        // Synchronize User Accounts so every active cloud member has a valid login across all devices
+        const coreAccounts = generateUserAccounts().filter(
+          (acc) => !isAccountRemovedInVault(acc.username, mergedVault)
+        );
         const coreUsernames = new Set(coreAccounts.map((a) => a.username.toLowerCase()));
         const allAccounts: UserAccount[] = coreAccounts.map((acc) =>
           applyVaultToAccount(acc, mergedVault)
@@ -655,7 +698,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         mergedMembers.forEach((member) => {
           const uname = (member.username || member.name.toLowerCase().replace(/\s+/g, '.')).trim().toLowerCase();
-          if (!coreUsernames.has(uname)) {
+          if (!coreUsernames.has(uname) && !isAccountRemovedInVault(uname, mergedVault)) {
             const baseAccount: UserAccount = {
               id: `user-${member.id}`,
               full_name: member.name,
@@ -685,13 +728,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         });
         dispatch({ type: 'SET_USER_ACCOUNTS', payload: allAccounts });
-      } else {
-        // Seed cloud database with initial 9 core leads if cloud is empty
+      } else if (!memRes.error && memRes.data && memRes.data.length === 0) {
+        // Seed cloud database with initial core leads ONLY if cloud table is confirmed empty
         const initialCore = generateAllMembers();
         supabase.from('members').upsert(initialCore).then();
-        const coreAccounts = generateUserAccounts().map((acc) =>
-          applyVaultToAccount(acc, mergedVault)
-        );
+        const coreAccounts = generateUserAccounts()
+          .filter((acc) => !isAccountRemovedInVault(acc.username, mergedVault))
+          .map((acc) => applyVaultToAccount(acc, mergedVault));
         dispatch({ type: 'SET_USER_ACCOUNTS', payload: coreAccounts });
       }
 
@@ -839,7 +882,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       'yashraj.ghate',
       'ayush.deshmukh',
       'aryan.ingale',
-      'gargee.waghmare',
       'samarth.dhatrak',
       'vanshika.thakare',
       'rohan.kalokhe',
@@ -1283,6 +1325,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [state.userAccounts, state.auth.user]
   );
 
+  const removeUserAccount = useCallback(
+    async (
+      targetUser: UserAccount
+    ): Promise<{ ok: boolean; cloudSynced: boolean; error?: string }> => {
+      const cleanUsername = targetUser.username.toLowerCase().trim();
+      if (cleanUsername === 'parth.amilkanthwar') {
+        return {
+          ok: false,
+          cloudSynced: false,
+          error: 'The Primary Master Admin account cannot be removed.',
+        };
+      }
+      if (state.auth.user && state.auth.user.username.toLowerCase().trim() === cleanUsername) {
+        return {
+          ok: false,
+          cloudSynced: false,
+          error: 'You cannot remove your own currently signed-in account.',
+        };
+      }
+
+      const actorName = state.auth.user?.full_name || 'Master Admin';
+      const { cloudSynced, error } = await removeUserFromVault(cleanUsername, actorName);
+
+      dispatch({ type: 'DELETE_USER_ACCOUNT', payload: cleanUsername });
+      dispatch({
+        type: 'ADD_AUDIT_LOG',
+        payload: {
+          id: `audit-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+          actor_id: state.auth.user?.id || 'admin',
+          actor_name: actorName,
+          actor_role: state.auth.user?.role || 'master_admin',
+          action_type: 'USER_REMOVED',
+          entity_type: 'USER',
+          entity_id: targetUser.id,
+          member_name: targetUser.full_name,
+          previous_value: `${targetUser.role} (@${targetUser.username})`,
+          new_value: `Removed user account @${targetUser.username}`,
+          reason: `Account removed from User Management by ${actorName}`,
+          timestamp: new Date().toISOString(),
+        },
+      });
+
+      return { ok: true, cloudSynced, error };
+    },
+    [state.auth.user]
+  );
+
   const canUpdateActionItem = useCallback(
     (item: ActionItem, session?: AttendanceSession): boolean => {
       if (!user) return false;
@@ -1412,6 +1501,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isSelf,
         syncFromCloud,
         changeUserPassword,
+        removeUserAccount,
         getApplicableMembersForSession,
         getSessionMoM,
         getMemberAttendancePercentage,

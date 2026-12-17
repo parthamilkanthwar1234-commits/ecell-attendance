@@ -143,6 +143,7 @@ export interface AuditLog {
     | 'ROLE_CHANGED'
     | 'PASSWORD_RESET'
     | 'PASSWORD_CHANGED'
+    | 'USER_REMOVED'
     | 'MEMBER_ADDED';
   entity_type: 'ATTENDANCE' | 'SESSION' | 'MOM' | 'USER' | 'MEMBER';
   entity_id: string;

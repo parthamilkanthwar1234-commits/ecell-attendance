@@ -15,6 +15,7 @@ import { UserAccount } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   fetchCloudVault,
+  isAccountRemovedInVault,
   applyVaultToAccount,
   verifyAccountPassword,
 } from '../lib/credentialsVault';
@@ -151,6 +152,17 @@ export default function Login() {
 
       // Fetch latest cloud password vault directly to avoid stale state during login
       const latestVault = await fetchCloudVault();
+      if (
+        isAccountRemovedInVault(matchedUser.username, latestVault) ||
+        matchedUser.username.toLowerCase() === 'gargee.waghmare'
+      ) {
+        addToast({
+          type: 'error',
+          title: 'Account Not Found',
+          message: `No active account found for "${cleanUsername}". Enter your assigned firstname.lastname.`,
+        });
+        return;
+      }
       matchedUser = applyVaultToAccount(matchedUser, latestVault);
 
       // Verify Password strictly against user's active credentials

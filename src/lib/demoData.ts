@@ -22,8 +22,9 @@ export const DOMAINS: ECellDomain[] = [
   'All Domains',
 ];
 
-// ─── THE 9 CORE COMMITTEE LEADS (EXCLUSIVE MEMBERS) ──────────────────────────
+// ─── THE CORE COMMITTEE LEADS (EXCLUSIVE MEMBERS) ──────────────────────────
 export const CORE_LEADS: Array<{
+  coreMemberId: string;
   name: string;
   designation: string;
   username: string;
@@ -33,6 +34,7 @@ export const CORE_LEADS: Array<{
   password: string;
 }> = [
   {
+    coreMemberId: 'EC-CORE-01',
     name: 'Parth Amilkanthwar',
     designation: 'Finance Management Lead / Primary Master Admin',
     username: 'parth.amilkanthwar',
@@ -42,6 +44,7 @@ export const CORE_LEADS: Array<{
     password: 'Parth#FinAdmin$2026',
   },
   {
+    coreMemberId: 'EC-CORE-02',
     name: 'Sarthak Mehta',
     designation: 'President',
     username: 'sarthak.mehta',
@@ -51,6 +54,7 @@ export const CORE_LEADS: Array<{
     password: 'Sarthak#Pres$2026',
   },
   {
+    coreMemberId: 'EC-CORE-03',
     name: 'Yashraj Ghate',
     designation: 'General Secretary',
     username: 'yashraj.ghate',
@@ -60,6 +64,7 @@ export const CORE_LEADS: Array<{
     password: 'Yashraj#GenSec$2026',
   },
   {
+    coreMemberId: 'EC-CORE-04',
     name: 'Ayush Deshmukh',
     designation: 'Event Production & Curation Lead / Master Admin',
     username: 'ayush.deshmukh',
@@ -69,6 +74,7 @@ export const CORE_LEADS: Array<{
     password: 'Ayush#Events$2026',
   },
   {
+    coreMemberId: 'EC-CORE-05',
     name: 'Aryan Ingale',
     designation: 'Public Relations & Marketing Lead',
     username: 'aryan.ingale',
@@ -78,15 +84,7 @@ export const CORE_LEADS: Array<{
     password: 'Aryan#Market$2026',
   },
   {
-    name: 'Gargee Waghmare',
-    designation: 'Graphics Design Lead',
-    username: 'gargee.waghmare',
-    domain: 'Graphics Design',
-    role: 'lead_admin',
-    phone: '+91 98220 11006',
-    password: 'Gargee#Design$2026',
-  },
-  {
+    coreMemberId: 'EC-CORE-07',
     name: 'Samarth Dhatrak',
     designation: 'Technical & Data Management Lead',
     username: 'samarth.dhatrak',
@@ -96,6 +94,7 @@ export const CORE_LEADS: Array<{
     password: 'Samarth#Tech$2026',
   },
   {
+    coreMemberId: 'EC-CORE-08',
     name: 'Vanshika Thakare',
     designation: 'Content Development Lead / Master Admin',
     username: 'vanshika.thakare',
@@ -105,6 +104,7 @@ export const CORE_LEADS: Array<{
     password: 'Vanshika#Content$2026',
   },
   {
+    coreMemberId: 'EC-CORE-09',
     name: 'Rohan Kalokhe',
     designation: 'Social Media Lead',
     username: 'rohan.kalokhe',
@@ -121,10 +121,10 @@ export const DEFAULT_PASSWORD = 'ecell@123';
 export function generateAllMembers(): Member[] {
   const now = new Date().toISOString();
 
-  // ONLY the 9 Core Committee Leads (clean slate, no fake members)
-  return CORE_LEADS.map((lead, i) => ({
+  // ONLY the Core Committee Leads (clean slate, no fake members)
+  return CORE_LEADS.map((lead) => ({
     id: `lead-${lead.username}`,
-    member_id: `EC-CORE-${String(i + 1).padStart(2, '0')}`,
+    member_id: lead.coreMemberId,
     name: lead.name,
     email: `${lead.username}@ecell.jspmrscoe.in`,
     phone: lead.phone,
@@ -187,7 +187,7 @@ export function generateAuditLogs(): AuditLog[] {
       action_type: 'SESSION_CREATED',
       entity_type: 'SYSTEM' as any,
       entity_id: 'system-init',
-      new_value: 'System initialized for E-Cell RSCOE with 9 Core Committee accounts',
+      new_value: 'System initialized for E-Cell RSCOE with Core Committee accounts',
       timestamp: new Date().toISOString(),
     },
   ];

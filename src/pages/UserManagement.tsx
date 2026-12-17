@@ -1,20 +1,12 @@
 import { useState, useMemo, useEffect } from 'react';
 import {
-  Users,
-  UserPlus,
   Shield,
+  UserPlus,
   KeyRound,
-  RotateCcw,
   Search,
-  CheckCircle2,
-  XCircle,
-  Eye,
   Copy,
-  Lock,
-  Layers,
-  Sparkles,
-  AlertTriangle,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { UserAccount, UserRole, ECellDomain } from '../types';
@@ -46,8 +38,9 @@ export default function UserManagement() {
     isPrimaryMasterAdmin,
     syncFromCloud,
     changeUserPassword,
+    removeUserAccount,
   } = useApp();
-  const { userAccounts, settings } = state;
+  const { userAccounts } = state;
 
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
@@ -63,6 +56,7 @@ export default function UserManagement() {
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [selectedUserForReset, setSelectedUserForReset] = useState<UserAccount | null>(null);
   const [tempPasswordDisplay, setTempPasswordDisplay] = useState<string | null>(null);
+  const [userToRemove, setUserToRemove] = useState<UserAccount | null>(null);
 
   // New User Form State
   const [newUser, setNewUser] = useState({
@@ -204,6 +198,40 @@ export default function UserManagement() {
 
     setTempPasswordDisplay(generatedPass);
     setSelectedUserForReset(targetUser);
+  };
+
+  // Remove User Account
+  const handleConfirmRemoveUser = async () => {
+    if (!userToRemove) return;
+    const target = userToRemove;
+    setUserToRemove(null);
+
+    if (target.role === 'master_admin' && !isPrimaryMasterAdmin()) {
+      addToast({
+        type: 'error',
+        title: 'Action Prohibited',
+        message: 'Only Primary Master Admin (Parth Amilkanthwar) can remove a Master Admin account.',
+      });
+      return;
+    }
+
+    const result = await removeUserAccount(target);
+    if (!result.ok) {
+      addToast({
+        type: 'error',
+        title: 'Removal Blocked',
+        message: result.error || 'Could not remove user account.',
+      });
+      return;
+    }
+
+    addToast({
+      type: 'success',
+      title: 'User Removed',
+      message: result.cloudSynced
+        ? `${target.full_name} (@${target.username}) has been removed from Users and synced across devices.`
+        : `${target.full_name} (@${target.username}) has been removed from Users.`,
+    });
   };
 
   // Create User
@@ -508,14 +536,30 @@ export default function UserManagement() {
                         {isMasterParth && !isPrimaryMasterAdmin() ? (
                           <span className="text-[11px] text-gray-500 italic pr-2">Protected Root</span>
                         ) : (
-                          <button
-                            onClick={() => handleResetPassword(account)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-dark-bg hover:bg-dark-hover border border-dark-border text-gray-300 text-[11px] font-semibold cursor-pointer"
-                            title="Generate new temporary password"
-                          >
-                            <KeyRound className="h-3 w-3 text-accent-light" />
-                            <span>Reset Credential</span>
-                          </button>
+                          <>
+                            <button
+                              onClick={() => handleResetPassword(account)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-dark-bg hover:bg-dark-hover border border-dark-border text-gray-300 text-[11px] font-semibold cursor-pointer"
+                              title="Generate new temporary password"
+                            >
+                              <KeyRound className="h-3 w-3 text-accent-light" />
+                              <span>Reset Credential</span>
+                            </button>
+                            {!isMasterParth &&
+                              account.username.toLowerCase() !==
+                                state.auth.user?.username.toLowerCase() &&
+                              (!isMasterAdminAccount || isPrimaryMasterAdmin()) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setUserToRemove(account)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-status-absent/10 hover:bg-status-absent/20 border border-status-absent/30 text-status-absent text-[11px] font-semibold cursor-pointer transition-colors"
+                                  title={`Remove ${account.full_name} from Users`}
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>Remove</span>
+                                </button>
+                              )}
+                          </>
                         )}
                       </div>
                     </td>
@@ -693,6 +737,21 @@ export default function UserManagement() {
           </div>
         </form>
       </Modal>
+
+      {/* Remove User Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={!!userToRemove}
+        onClose={() => setUserToRemove(null)}
+        onConfirm={handleConfirmRemoveUser}
+        title="Remove User Account"
+        message={
+          userToRemove
+            ? `Are you sure you want to remove ${userToRemove.full_name} (@${userToRemove.username}) from Users? They will no longer appear in User Management or be able to sign in.`
+            : ''
+        }
+        confirmLabel="Remove User"
+        variant="danger"
+      />
     </div>
   );
 }
